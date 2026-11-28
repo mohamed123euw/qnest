@@ -18,6 +18,68 @@ jobs:
       - run: npm install
       - run: npx cap add android
       - run: npx cap sync android
+      - name: Add screenshot-block plugin (FLAG_SECURE for notes only)
+        run: |
+          MA=$(find android/app/src/main/java -name MainActivity.java | head -1)
+          d=$(dirname "$MA")
+          pkg=$(grep -m1 '^package ' "$MA" | sed 's/package \(.*\);/\1/' | tr -d '\r')
+          echo "Detected package: $pkg"
+          cat > $d/SecurePlugin.java <<'EOF'
+          package PKG_NAME;
+          import android.view.WindowManager;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          @CapacitorPlugin(name = "Secure")
+          public class SecurePlugin extends Plugin {
+            @PluginMethod
+            public void on(PluginCall call) {
+              getActivity().runOnUiThread(() -> getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE));
+              call.resolve();
+            }
+            @PluginMethod
+            public void off(PluginCall call) {
+              getActivity().runOnUiThread(() -> getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE));
+              call.resolve();
+            }
+          }
+          EOF
+          cat > $d/MainActivity.java <<'EOF'
+          package PKG_NAME;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle savedInstanceState) {
+              registerPlugin(SecurePlugin.class);
+              super.onCreate(savedInstanceState);
+            }
+          }
+          EOF
+          sed -i "s/PKG_NAME/$pkg/" $d/SecurePlugin.java $d/MainActivity.java
+          head -3 $d/MainActivity.java
+      - name: Push notifications setup (Firebase + Android 13 permission + icon)
+        env:
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSJ" ]; then
+            printf '%s' "$GSJ" > /tmp/gs.json
+            if python3 -c "import json;json.load(open('/tmp/gs.json'))" 2>/dev/null; then cp /tmp/gs.json android/app/google-services.json; else echo "$GSJ" | base64 -d > android/app/google-services.json; fi
+            echo "Firebase config added"
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON secret is not set - push notifications will be inactive"
+          fi
+          m=android/app/src/main/AndroidManifest.xml
+          grep -q POST_NOTIFICATIONS $m || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application|' $m
+          sed -i 's|</application>|    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_notify" />\n        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="qnest" />\n    </application>|' $m
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/ic_stat_notify.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+          </vector>
+          EOF
+          grep -n "POST_NOTIFICATIONS\|notification_channel" $m
       - name: Restore signing key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
