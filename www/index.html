@@ -512,29 +512,59 @@ function NotesPage({acct,getTok,back,onOpen,onLogin,note,onOwn}){
  </div>;
 }
 
-function NPage({doc,i,w,tool,col,ann,hist,drw,sv}){
- const cv=useRef(null),ov=useRef(null),bx=useRef(null),cur=useRef(null),[h,setH]=useState(Math.round(w*1.414)),[vis,setVis]=useState(false);
+const NI={
+ undo:"M9 6 4 11l5 5M4 11h11a4 4 0 0 1 4 4v3",
+ redo:"M15 6l5 5-5 5M20 11H9a4 4 0 0 0-4 4v3",
+ eraser:"m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9",
+ hl:"m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4",
+ pen:"m12 19 7-7 3 3-7 7-3-3zM18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5zM2 2l7.586 7.586",
+ hand:"M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"
+};
+const NIc=({k,c="w-7 h-7"})=><svg viewBox="0 0 24 24" className={c} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={NI[k]}/>{k==="pen"&&<circle cx="11" cy="11" r="2"/>}{k==="hand"&&<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>}</svg>;
+const NCOLS=["#ef4444","#2563eb","#16a34a","#111827","#facc15","#ec4899"];
+const nSD=(p,a,b,W,H)=>{const ax=a[0]*W,ay=a[1]*H,dx=b[0]*W-ax,dy=b[1]*H-ay,px=p[0]*W,py=p[1]*H,l=dx*dx+dy*dy;let t=l?((px-ax)*dx+(py-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-(ax+t*dx),py-(ay+t*dy))};
+const nHit=(P,p,r,W,H)=>{if(P.length===1)return Math.hypot((P[0][0]-p[0])*W,(P[0][1]-p[1])*H)<r;for(let k=1;k<P.length;k++)if(nSD(p,P[k-1],P[k],W,H)<r)return true;return false};
+const nDens=(P,st,W,H)=>{const o=[P[0]];for(let k=1;k<P.length;k++){const a=P[k-1],b=P[k],n=Math.max(1,Math.ceil(Math.hypot((b[0]-a[0])*W,(b[1]-a[1])*H)/st));for(let j=1;j<=n;j++)o.push([a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n])}return o};
+
+const NPage=React.memo(function NPage({doc,i,w,ra,tool,col,pw,hw,ew,em,ann,hist,redo,drw,sv,bump,pinch,act,sr}){
+ const cv=useRef(null),ov=useRef(null),bx=useRef(null),cur=useRef(null),snap=useRef(null),dirty=useRef(false),[vis,setVis]=useState(false),[own,setOwn]=useState(0);
+ const h=Math.round(w*(own||ra));
  const sk=()=>ann.current[i]||(ann.current[i]=[]);
  const draw=()=>{const c=ov.current;if(!c||!c.width)return;const x=c.getContext("2d"),W=c.width,H=c.height;x.clearRect(0,0,W,H);x.lineCap="round";x.lineJoin="round";sk().forEach(s=>{x.beginPath();x.lineWidth=s.w*W;x.strokeStyle=s.c;x.globalAlpha=s.t==="h"?.4:1;s.p.forEach((p,k)=>k?x.lineTo(p[0]*W,p[1]*H):x.moveTo(p[0]*W,p[1]*H));if(s.p.length===1)x.lineTo(s.p[0][0]*W+.5,s.p[0][1]*H);x.stroke()})};
  drw.current[i]=draw;
- useEffect(()=>{const io=new IntersectionObserver(e=>setVis(e[0].isIntersecting),{rootMargin:"900px 0px"});io.observe(bx.current);return()=>{io.disconnect();delete drw.current[i]}},[]);
+ useEffect(()=>{const io=new IntersectionObserver(e=>setVis(e[0].isIntersecting),{root:sr.current,rootMargin:"900px 0px"});io.observe(bx.current);return()=>{io.disconnect();delete drw.current[i]}},[]);
  useEffect(()=>{const c=cv.current,o=ov.current;if(!vis){c.width=c.height=o.width=o.height=0;return}
   let dead=false,tk=null;
-  (async()=>{try{const pg=await doc.getPage(i+1),v0=pg.getViewport({scale:1}),sc=w/v0.width,dp=Math.min(window.devicePixelRatio||1,2),k=Math.min(1,Math.sqrt(8e6/(v0.width*v0.height*sc*sc*dp*dp))),vp=pg.getViewport({scale:sc*dp*k});if(dead)return;setH(Math.round(v0.height*sc));c.width=o.width=vp.width;c.height=o.height=vp.height;tk=pg.render({canvasContext:c.getContext("2d"),viewport:vp});await tk.promise;if(!dead)draw()}catch(e){}})();
-  return()=>{dead=true;if(tk)tk.cancel()}},[vis]);
+  (async()=>{try{const pg=await doc.getPage(i+1),v0=pg.getViewport({scale:1}),sc=w/v0.width,dp=Math.min(window.devicePixelRatio||1,2),k=Math.min(1,Math.sqrt(8e6/(v0.width*v0.height*sc*sc*dp*dp))),vp=pg.getViewport({scale:sc*dp*k});if(dead)return;setOwn(v0.height/v0.width);
+   const oc=document.createElement("canvas");oc.width=vp.width;oc.height=vp.height;tk=pg.render({canvasContext:oc.getContext("2d"),viewport:vp});await tk.promise;if(dead)return;
+   c.width=o.width=vp.width;c.height=o.height=vp.height;c.getContext("2d").drawImage(oc,0,0);draw()}catch(e){}})();
+  return()=>{dead=true;if(tk)tk.cancel()}},[vis,w]);
  const pt=e=>{const r=ov.current.getBoundingClientRect();return[+((e.clientX-r.left)/r.width).toFixed(4),+((e.clientY-r.top)/r.height).toFixed(4)]};
- const er=p=>{const W=ov.current.width,H=ov.current.height,a=sk(),n=a.filter(s=>!s.p.some(q=>Math.hypot((q[0]-p[0])*W,(q[1]-p[1])*H)<.03*W));if(n.length!==a.length){ann.current[i]=n;draw();sv()}};
- const dn=e=>{if(tool==="hand"||!ov.current.width)return;e.preventDefault();ov.current.setPointerCapture(e.pointerId);const p=pt(e);if(tool==="er"){cur.current={er:1};er(p);return}const s={t:tool==="hl"?"h":"p",c:col,w:tool==="hl"?.028:.0035,p:[p]};cur.current=s;sk().push(s);draw()};
- const mv=e=>{const s=cur.current;if(!s)return;const p=pt(e);if(s.er){er(p);return}const l=s.p[s.p.length-1];if(Math.abs(p[0]-l[0])+Math.abs(p[1]-l[1])>.001){s.p.push(p);draw()}};
- const fin=()=>{const s=cur.current;cur.current=null;if(!s||s.er)return;hist.current.push({i,s});if(hist.current.length>200)hist.current.shift();sv()};
+ const del=p=>{const W=ov.current.width,H=ov.current.height,r=ew*.001*W,out=[];let ch=false;
+  for(const s of sk()){
+   if(!nHit(s.p,p,r,W,H)){out.push(s);continue}
+   ch=true;if(em==="stroke")continue;
+   const pts=nDens(s.p,Math.max(1,r/2),W,H),runs=[];let run=[];
+   for(const q of pts){if(Math.hypot((q[0]-p[0])*W,(q[1]-p[1])*H)<r){if(run.length)runs.push(run);run=[]}else run.push(q)}
+   if(run.length)runs.push(run);
+   runs.forEach(rn=>{if(rn.length>1)out.push({...s,p:rn.map(q=>[+q[0].toFixed(4),+q[1].toFixed(4)])})})}
+  if(ch){ann.current[i]=out;dirty.current=true;draw()}};
+ const fin=()=>{const s=cur.current;cur.current=null;act.current=null;if(!s)return;if(dirty.current){hist.current.push({i,a:snap.current});if(hist.current.length>60)hist.current.shift();redo.current=[];sv();bump()}};
+ const dn=e=>{if(tool==="hand"||pinch.current||!ov.current.width)return;e.preventDefault();ov.current.setPointerCapture(e.pointerId);snap.current=JSON.stringify(sk());dirty.current=false;const p=pt(e);
+  if(tool==="er"){cur.current={er:1};act.current=()=>fin();del(p);return}
+  const s={t:tool==="hl"?"h":"p",c:col,w:(tool==="hl"?hw:pw)*.001,p:[p]};cur.current=s;sk().push(s);dirty.current=true;
+  act.current=()=>{const a=sk(),k=a.indexOf(s);if(k>=0)a.splice(k,1);cur.current=null;act.current=null;draw()};draw()};
+ const mv=e=>{const s=cur.current;if(!s||pinch.current)return;const p=pt(e);if(s.er){del(p);return}const l=s.p[s.p.length-1];if(Math.abs(p[0]-l[0])+Math.abs(p[1]-l[1])>.001){s.p.push(p);draw()}};
  return<div ref={bx} className="relative bg-white mb-2 shadow-sm" style={{width:w,height:h}}><canvas ref={cv} style={{width:"100%",height:"100%",display:"block"}}/><canvas ref={ov} onPointerDown={dn} onPointerMove={mv} onPointerUp={fin} onPointerCancel={fin} style={{position:"absolute",top:0,left:0,width:"100%",height:"100%",mixBlendMode:"multiply",touchAction:tool==="hand"?"auto":"none",pointerEvents:tool==="hand"?"none":"auto"}}/></div>;
-}
+});
 
-function NoteView({note,acct,getTok,wm}){
- const[ph,setPh]=useState("load"),[er,setEr]=useState(""),[np,setNp]=useState(0),[tool,setTool]=useState("hand"),[pc,setPc]=useState("#2563eb"),[hc,setHc]=useState("#facc15"),[zm,setZm]=useState(1),[w,setW]=useState(0);
- const wrap=useRef(null),doc=useRef(null),akey="qn_ann:"+acct.uid+":"+note.id,ann=useRef(null),hist=useRef([]),drw=useRef({}),tm=useRef(null);
+function NoteView({note,acct,getTok,wm,onBack}){
+ const[ph,setPh]=useState("load"),[er,setEr]=useState(""),[np,setNp]=useState(0),[ra,setRa]=useState(1.414),[tool,setTool]=useState("hand"),[pc,setPc]=useState("#ef4444"),[hc,setHc]=useState("#facc15"),[pw,setPw]=useState(3.5),[hw,setHw]=useState(28),[ew,setEw]=useState(30),[em,setEm]=useState("stroke"),[zm,setZm]=useState(1),[bw,setBw]=useState(0),[hv,setHv]=useState(0);
+ const wrap=useRef(null),inn=useRef(null),zb=useRef(null),doc=useRef(null),akey="qn_ann:"+acct.uid+":"+note.id,ann=useRef(null),hist=useRef([]),redo=useRef([]),drw=useRef({}),tm=useRef(null),pinch=useRef(false),act=useRef(null),pend=useRef(null),zmR=useRef(1);
+ zmR.current=zm;
  if(!ann.current)ann.current=load(akey,{});
- const sv=()=>{clearTimeout(tm.current);tm.current=setTimeout(()=>save(akey,ann.current),500)};
+ const sv=React.useCallback(()=>{clearTimeout(tm.current);tm.current=setTimeout(()=>save(akey,ann.current),500)},[]);
+ const bump=React.useCallback(()=>setHv(x=>x+1),[]);
  useEffect(()=>{let dead=false;
   (async()=>{try{
    if(!note.free)await capSecure(true);
@@ -549,25 +579,55 @@ function NoteView({note,acct,getTok,wm}){
     buf=await r.arrayBuffer();await idbSet(ck,await nEnc(k,buf));
    }
    const L=await loadPdf(),d=await L.getDocument({data:new Uint8Array(buf)}).promise;
-   if(dead)return;doc.current=d;setNp(d.numPages);setPh("ok");
+   if(dead)return;try{const p1=await d.getPage(1),v1=p1.getViewport({scale:1});setRa(v1.height/v1.width)}catch(e){}doc.current=d;setNp(d.numPages);setPh("ok");
   }catch(e){if(!dead){const m=String(e&&e.message||e);setEr(/forbidden|device/.test(m)?"لا تملك صلاحية لهذه النوطة على هذا الجهاز":/pdfjs|dl|fetch|network|abort/i.test(m)?"تعذر التحميل، تأكد من الاتصال بالإنترنت":"تعذر فتح النوطة. تأكد أن التطبيق محدّث");setPh("err")}}})();
   return()=>{dead=true;clearTimeout(tm.current);save(akey,ann.current);if(!note.free)capSecure(false).catch(()=>{})}},[]);
- useEffect(()=>{const f=()=>wrap.current&&setW(Math.floor(wrap.current.clientWidth*zm));f();addEventListener("resize",f);return()=>removeEventListener("resize",f)},[zm,ph]);
- const undo=()=>{const h=hist.current.pop();if(!h)return;const a=ann.current[h.i]||[],k=a.indexOf(h.s);if(k>=0){a.splice(k,1);if(drw.current[h.i])drw.current[h.i]();sv()}};
- const cols=["#ef4444","#2563eb","#16a34a","#111827","#facc15","#ec4899"],col=tool==="hl"?hc:pc;
- const tb=[["hand","✋","تمرير"],["pen","✏️","قلم"],["hl","🖍️","تحديد"],["er","🧽","ممحاة"]];
+ useEffect(()=>{const f=()=>wrap.current&&setBw(wrap.current.clientWidth);f();addEventListener("resize",f);return()=>removeEventListener("resize",f)},[ph]);
+ React.useLayoutEffect(()=>{const p=pend.current,el=wrap.current;if(p&&el){el.scrollLeft=p.sl;el.scrollTop=p.st;pend.current=null}},[zm]);
+ useEffect(()=>{const el=wrap.current,inner=inn.current;if(ph!=="ok"||!el||!inner)return;let p=null;
+  const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+  const ctr=t=>{const r=el.getBoundingClientRect();return[(t[0].clientX+t[1].clientX)/2-r.left,(t[0].clientY+t[1].clientY)/2-r.top]};
+  const ts=e=>{if(e.touches.length!==2)return;e.preventDefault();if(act.current)act.current();const[fx,fy]=ctr(e.touches);p={d0:dist(e.touches)||1,z0:zmR.current,fx,fy,sl:el.scrollLeft,st:el.scrollTop,k:1,pan:true};pinch.current=true;el.style.overflow="hidden";inner.style.transformOrigin=(el.scrollLeft+fx)+"px "+(el.scrollTop+fy)+"px"};
+  const tmv=e=>{if(!p||e.touches.length<2)return;e.preventDefault();const k0=dist(e.touches)/p.d0,[cx,cy]=ctr(e.touches);
+   if(p.pan&&Math.abs(k0-1)<.04){el.scrollLeft=p.sl-(cx-p.fx);el.scrollTop=p.st-(cy-p.fy);return}
+   if(p.pan){p.pan=false;inner.style.transformOrigin=(el.scrollLeft+p.fx)+"px "+(el.scrollTop+p.fy)+"px"}
+   const k=Math.max(1/p.z0,Math.min(4/p.z0,k0));p.k=k;inner.style.transform="scale("+k+")";if(zb.current)zb.current.textContent=Math.round(p.z0*k*100)+"%"};
+  const te=e=>{if(!p||e.touches.length>=2)return;const q=p;p=null;el.style.overflow="";
+   let nz=+(q.z0*q.k).toFixed(2);if(nz<1.05)nz=1;
+   setTimeout(()=>{pinch.current=false},120);
+   if(!q.pan&&nz!==q.z0){const r=nz/q.z0;pend.current={sl:(el.scrollLeft+q.fx)*r-q.fx,st:(el.scrollTop+q.fy)*r-q.fy};ReactDOM.flushSync(()=>setZm(nz))}
+   else if(zb.current)zb.current.textContent=Math.round(q.z0*100)+"%";
+   inner.style.transform="";inner.style.transformOrigin=""};
+  el.addEventListener("touchstart",ts,{passive:false});el.addEventListener("touchmove",tmv,{passive:false});el.addEventListener("touchend",te);el.addEventListener("touchcancel",te);
+  return()=>{el.removeEventListener("touchstart",ts);el.removeEventListener("touchmove",tmv);el.removeEventListener("touchend",te);el.removeEventListener("touchcancel",te)}},[ph]);
+ const undo=()=>{const h=hist.current.pop();if(!h)return;redo.current.push({i:h.i,a:JSON.stringify(ann.current[h.i]||[])});ann.current[h.i]=JSON.parse(h.a);if(drw.current[h.i])drw.current[h.i]();sv();setHv(x=>x+1)};
+ const rdo=()=>{const h=redo.current.pop();if(!h)return;hist.current.push({i:h.i,a:JSON.stringify(ann.current[h.i]||[])});ann.current[h.i]=JSON.parse(h.a);if(drw.current[h.i])drw.current[h.i]();sv();setHv(x=>x+1)};
+ const w=Math.floor(bw*zm),col=tool==="hl"?hc:pc,canU=hist.current.length>0,canR=redo.current.length>0;
+ const sl=tool==="er"?{min:10,max:80,step:1,v:ew,set:setEw,t:"حجم الممحاة",d:Math.min(40,ew*.5),c:"#fff"}:tool==="hl"?{min:10,max:50,step:1,v:hw,set:setHw,t:"السمك",d:Math.max(6,hw*.6),c:hc}:{min:1,max:14,step:.5,v:pw,set:setPw,t:"السمك",d:Math.max(3,pw*2),c:pc};
  const wmU="data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="170"><text x="130" y="85" text-anchor="middle" transform="rotate(-28 130 85)" font-family="sans-serif" font-size="17" font-weight="700" fill="#64748b" fill-opacity=".22">'+esc(wm)+'</text></svg>');
- return<div dir="ltr">
-  <div dir="rtl" className="fixed top-0 inset-x-0 z-[60] bg-card border-b border-bd px-3 pb-2 space-y-2" style={{paddingTop:"calc(.5rem + env(safe-area-inset-top,0px))"}}>
-   <div className="flex items-center justify-between gap-2"><div className="font-bold text-sm truncate flex-1">{note.title}</div><button onClick={()=>setZm(z=>Math.max(1,+(z-.5).toFixed(1)))} className={sec+" !px-3"}>−</button><span className="text-xs w-10 text-center" dir="ltr">{Math.round(zm*100)}%</span><button onClick={()=>setZm(z=>Math.min(3,+(z+.5).toFixed(1)))} className={sec+" !px-3"}>+</button></div>
-   <div className="flex items-center gap-1.5 overflow-x-auto">{tb.map(([k,e,t])=><button key={k} onClick={()=>setTool(k)} className={"px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 "+(tool===k?"bg-accB text-white":"bg-accS text-mut")}>{e} {t}</button>)}<button onClick={undo} className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-accS text-mut shrink-0">↩️ تراجع</button>{cols.map(c=><button key={c} onClick={()=>tool==="hl"?setHc(c):setPc(c)} aria-label={c} className="w-6 h-6 rounded-full shrink-0 border-2" style={{background:c,borderColor:col===c?"var(--acc)":"transparent",outline:"1px solid var(--bd)"}}/>)}</div>
+ return<div dir="ltr" className="fixed inset-0 z-[60] flex flex-col bg-bg">
+  <div dir="rtl" className="shrink-0 bg-card border-b border-bd px-3 pb-2 flex items-center gap-2" style={{paddingTop:"calc(.5rem + env(safe-area-inset-top,0px))"}}>
+   <button onClick={onBack} className={sec+" !px-3"} aria-label="رجوع"><I n="arr" c="w-4 h-4"/></button>
+   <div className="font-bold text-sm truncate flex-1" dir="auto">{note.title}</div>
+   <button onClick={()=>setZm(1)} className="px-3 py-1.5 rounded-xl bg-accS text-acc text-xs font-bold tabular-nums min-w-[3.5rem]" dir="ltr"><span key={zm} ref={zb}>{Math.round(zm*100)+"%"}</span></button>
   </div>
-  <div style={{height:"calc(92px + env(safe-area-inset-top,0px))"}}/>
-  {ph==="load"&&<p className="text-center text-mut py-16">جارٍ فتح النوطة...</p>}
-  {ph==="dl"&&<p className="text-center text-mut py-16">جارٍ تنزيل النوطة (مرة واحدة فقط)...</p>}
-  {ph==="err"&&<p className="text-center text-badc py-16" dir="rtl">{er}</p>}
-  {ph==="ok"&&<div ref={wrap} className="overflow-x-auto"><div style={{width:w||undefined}}>{w>0&&Array.from({length:np},(_,i)=><NPage key={i+"-"+w} doc={doc.current} i={i} w={w} tool={tool} col={col} ann={ann} hist={hist} drw={drw} sv={sv}/>)}</div></div>}
-  {ph==="ok"&&<div className="fixed inset-0 z-[55] pointer-events-none" style={{backgroundImage:'url("'+wmU+'")'}}/>}
+  <div className="relative flex-1 min-h-0">
+   {ph==="ok"?<div ref={wrap} className="absolute inset-0 overflow-auto" style={{touchAction:"pan-x pan-y",overscrollBehavior:"contain"}}><div ref={inn} style={{width:w||undefined,margin:"0 auto"}}>{w>0&&Array.from({length:np},(_,i)=><NPage key={i} doc={doc.current} i={i} w={w} ra={ra} tool={tool} col={col} pw={pw} hw={hw} ew={ew} em={em} ann={ann} hist={hist} redo={redo} drw={drw} sv={sv} bump={bump} pinch={pinch} act={act} sr={wrap}/>)}</div></div>
+   :<div dir="rtl" className="absolute inset-0 grid place-items-center px-6 text-center">{ph==="err"?<p className="text-badc">{er}</p>:<p className="text-mut">{ph==="dl"?"جارٍ تنزيل النوطة (مرة واحدة فقط)...":"جارٍ فتح النوطة..."}</p>}</div>}
+   {ph==="ok"&&<div className="absolute inset-0 pointer-events-none z-[5]" style={{backgroundImage:'url("'+wmU+'")'}}/>}
+  </div>
+  {ph==="ok"&&<div className="shrink-0 bg-[#262626] text-white" style={{paddingBottom:"env(safe-area-inset-bottom,0px)"}}>
+   {tool!=="hand"&&<div dir="rtl" className="px-4 pt-3 pb-2 space-y-2.5 border-b border-white/10">
+    {tool==="er"?<div className="grid grid-cols-2 gap-2">{[["stroke","محو الخط كاملاً"],["area","محو مكان اللمس فقط"]].map(([k,t])=><button key={k} onClick={()=>setEm(k)} className={"py-2 rounded-xl text-xs font-semibold "+(em===k?"bg-white text-black":"bg-white/10 text-white/80")}>{t}</button>)}</div>
+    :<div className="flex items-center justify-center gap-3">{NCOLS.map(c=><button key={c} onClick={()=>tool==="hl"?setHc(c):setPc(c)} aria-label={c} className="w-7 h-7 rounded-full shrink-0" style={{background:c,boxShadow:col===c?"0 0 0 2px #262626,0 0 0 4px #fff":"none"}}/>)}</div>}
+    <div className="flex items-center gap-3"><span className="text-xs text-white/70 shrink-0 w-16">{sl.t}</span><input type="range" dir="ltr" min={sl.min} max={sl.max} step={sl.step} value={sl.v} onChange={e=>sl.set(+e.target.value)} className="flex-1"/><span className="w-10 h-10 grid place-items-center shrink-0"><span className="rounded-full block" style={{width:sl.d,height:sl.d,background:tool==="er"?"transparent":sl.c,border:tool==="er"?"2px solid #fff":"none",opacity:tool==="hl"?.6:1}}/></span></div>
+   </div>}
+   <div dir="ltr" className="flex items-center justify-around px-2 py-2">
+    <button onClick={undo} disabled={!canU} aria-label="تراجع" className={"p-3 rounded-full "+(canU?"text-white":"text-white/30")}><NIc k="undo"/></button>
+    <button onClick={rdo} disabled={!canR} aria-label="إعادة" className={"p-3 rounded-full "+(canR?"text-white":"text-white/30")}><NIc k="redo"/></button>
+    {[["er","eraser","ممحاة"],["hl","hl","تحديد"],["pen","pen","قلم"],["hand","hand","تمرير"]].map(([k,ic,t])=><button key={k} onClick={()=>setTool(k)} aria-label={t} className={"relative p-3 rounded-full transition "+(tool===k?"bg-white/20":"")}><NIc k={ic}/>{(k==="pen"||k==="hl")&&<span className="absolute top-2 right-2 w-3 h-3 rounded-full border border-black/40" style={{background:k==="pen"?pc:hc}}/>}</button>)}
+   </div>
+  </div>}
  </div>;
 }
 
@@ -705,7 +765,7 @@ function App(){
   {nf.map(n=>{const rd=nr.includes(n.id);return<button key={n.id} onClick={()=>{markRead(n.id);setV({n:"notifd",id:n.id})}} className={card+" w-full p-4 text-right flex items-start gap-3 hover:bg-accS transition"}><span className={"mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 "+(rd?"bg-transparent":"bg-accB")}/><div className="flex-1 min-w-0"><div className={"truncate "+(rd?"font-semibold":"font-bold")}>{n.title}</div>{n.body&&<div className="text-xs text-mut line-clamp-2 mt-0.5">{n.body}</div>}<div className="text-[11px] text-mut mt-1">{new Date(n.created_at).toLocaleDateString("ar")}</div></div></button>})}</div>;
  else if(v.n==="notifd"){const n=nf.find(x=>x.id===v.id);body=<div className="space-y-4"><button onClick={()=>setV({n:"notif"})} className={sec}><I n="arr" c="w-4 h-4"/>الإشعارات</button>{!n?<p className="text-center text-mut py-12">الإشعار غير متوفر</p>:<div className={card+" p-5 space-y-3"}><h2 className="text-lg font-bold">{n.title}</h2><div className="text-[11px] text-mut">{new Date(n.created_at).toLocaleDateString("ar")}</div>{n.image_path&&<img src={SBU+"/storage/v1/object/public/notif-images/"+n.image_path} alt="" loading="lazy" className="w-full rounded-2xl"/>}{n.body&&<p className="text-sm whitespace-pre-wrap leading-7">{n.body}</p>}{n.link&&/^https?:\/\//i.test(n.link)&&<a href={n.link} target="_blank" rel="noopener noreferrer" className={pri+" w-full"}>فتح الرابط</a>}</div>}</div>}
  else if(v.n==="notes")body=v.note?<NotesPage acct={acct} getTok={getTok} note={v.note} onOwn={setOwn} back={()=>setV({n:"home"})} onOpen={n=>setV({n:"note",note:n})} onLogin={()=>setStg(true)}/>:null;
- else if(v.n==="note")body=acct?<NoteView key={v.note.id} note={v.note} acct={acct} getTok={getTok} wm={nm||acct.email||""}/>:null;
+ else if(v.n==="note")body=acct?<NoteView key={v.note.id} note={v.note} acct={acct} getTok={getTok} wm={nm||acct.email||""} onBack={()=>setV({n:"home"})}/>:null;
  else if(v.n==="col")body=<Coll title={v.t} items={colQ} back={()=>setV({n:"subj",s:v.s})} onOpen={(li,t)=>setV({n:"quiz",ids:li.map(q=>q.id),t,s:v.s,k:Date.now(),rv:true,bk:{n:"col",s:v.s,kind:v.kind,t:v.t}})}/>;
  else if(v.n==="quiz")body=<Feed key={v.k} review={v.rv} list={v.ids.map(id=>qs.find(q=>q.id===id)).filter(Boolean)} title={v.t} ctx={ctx} back={()=>setV(v.bk||{n:"subj",s:v.s})}/>;
  else if(v.n==="subj"){
