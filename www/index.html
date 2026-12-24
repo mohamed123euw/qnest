@@ -386,6 +386,14 @@ async function sbf(path,o={},tok){
   return t?JSON.parse(t):null}
  finally{clearTimeout(tm)}
 }
+const CW='https://qnest-content.hgghjjkjjj.workers.dev';
+async function cwf(path){
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),20000);
+ try{const r=await fetch(CW+path,{signal:c.signal});
+  if(!r.ok)throw new Error(String(r.status));
+  return await r.json()}
+ finally{clearTimeout(tm)}
+}
 function sbSet(r){sbs.adm={at:r.access_token,rt:r.refresh_token,exp:r.expires_at||(Date.now()/1000+3000)};try{localStorage.setItem('qn_adm',JSON.stringify(sbs.adm))}catch(e){}}
 function sbLogout(){sbs.adm=null;try{localStorage.removeItem('qn_adm')}catch(e){}}
 async function admTok(){
@@ -674,13 +682,22 @@ function App(){
   const pq=x=>x.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(a.n||0)-(b.n||0));
   const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
   (async()=>{
-   let ver=null;
-   try{ver=await sbf('/rest/v1/rpc/content_version',{method:'POST',body:'{}'})}catch(e){}
-   const sync=(n,key,setter)=>{
-    const vk='qn_v_'+n,same=!!(ver&&ver[n]&&load(key,null)&&load(vk,null)===ver[n]);
-    sbdb.collection(n).onSnapshot(x=>{const r=pq(x);setter(r);if(sv(key,r)&&ver&&ver[n])sv(vk,ver[n])},()=>{},same);
-   };
-   sync('questions','qn_cq',setDq);sync('subjects','qn_cs',setDbSub);sync('chapters','qn_cc',setDbCh);
+   let ver=null,viaW=false;
+    try{const w=await cwf('/version');if(w&&w.questions&&w.subjects&&w.chapters){ver=w;viaW=true}}catch(e){}
+    if(!ver){try{ver=await sbf('/rest/v1/rpc/content_version',{method:'POST',body:'{}'})}catch(e){}}
+    const sync=(n,key,setter)=>{
+     const vk='qn_v_'+n,same=!!(ver&&ver[n]&&load(key,null)&&load(vk,null)===ver[n]);
+     const put=(r,v)=>{setter(r);if(sv(key,r)&&v)sv(vk,v)};
+     sbdb.collection(n).onSnapshot(x=>put(pq(x),ver&&ver[n]),()=>{},true);
+     if(same)return;
+     const fb=()=>{try{sbLis[n]&&sbLis[n]()}catch(e){}};
+     if(!viaW){fb();return}
+     cwf('/content/'+n+'?v='+encodeURIComponent(ver[n])).then(j=>{
+      if(!j||!j.v||!Array.isArray(j.rows)||!j.rows.length)throw new Error('bad');
+      put(pq({docs:j.rows.map(r=>({id:r.id,data:()=>r.data}))}),j.v)
+     }).catch(fb);
+    };
+    sync('questions','qn_cq',setDq);sync('subjects','qn_cs',setDbSub);sync('chapters','qn_cc',setDbCh);
   })();
  },[]);
  useEffect(()=>{if(adm)sbdb.collection('stats').onSnapshot(x=>setSt(x.docs.map(d=>({...d.data(),id:d.id}))),()=>{})},[adm]);
